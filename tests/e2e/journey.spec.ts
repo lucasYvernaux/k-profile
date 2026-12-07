@@ -6,7 +6,7 @@ import { expectAccessible, totp } from "./helpers";
 /*
  * Key journey, in order: sign-up, mandatory 2FA, Phase 0 audit, habits with
  * the "2 at a time" rule, daily view, journal (online and offline), roadmap,
- * quarterly review, dashboard, export, sign-in again, account deletion.
+ * quarterly review, dashboard, day validation, export, sign-in again, account deletion.
  */
 const EMAIL = "k-e2e@example.com";
 const PASSWORD = "une phrase de passe assez longue";
@@ -168,6 +168,50 @@ test("quarterly review feeds the evolution chart", async () => {
   await page.goto("/tableau-de-bord");
   await expect(page.getByText("Jours de journal ce mois-ci")).toBeVisible();
   await expectAccessible(page);
+});
+
+test("a validated or closed day can no longer change", async () => {
+  const dayKey = (offset: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(Date.now() + offset * 86_400_000));
+  const [today, yesterday, longAgo] = [dayKey(0), dayKey(-1), dayKey(-3)];
+  const origin = { Origin: new URL(page.url()).origin };
+  const writeSleep = (day: string) =>
+    page.request.post("/api/sync", {
+      headers: { ...origin, "Content-Type": "application/json" },
+      data: { items: [{ kind: "health", day, sleepHours: 6, drinks: null }] },
+    });
+
+  await page.goto("/aujourdhui");
+  // Yesterday is still open until tonight, so it can be validated.
+  const pendingYesterday = page.getByRole("region", { name: "Hier n'est pas validé" });
+  page.once("dialog", (dialog) => dialog.accept());
+  await pendingYesterday.getByRole("button", { name: "Valider hier" }).click();
+  await expect(pendingYesterday).toHaveCount(0);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Valider la journée" }).click();
+  await expect(page.getByText("Journée validée : plus aucune modification possible.")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Lever et coucher à heure fixe" })).toBeDisabled();
+  await expect(page.getByLabel("Priorité 1")).toBeDisabled();
+  await expect(page.getByLabel("Sommeil la nuit dernière (heures)")).toBeDisabled();
+  await expectAccessible(page);
+
+  await page.goto("/journal");
+  await expect(page.getByText("Journée validée : plus aucune entrée possible aujourd'hui.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Supprimer/ })).toHaveCount(0);
+
+  // The server refuses the writes too, whatever the page shows.
+  expect((await writeSleep(today)).status()).toBe(409);
+  expect((await writeSleep(yesterday)).status()).toBe(409);
+  // A day left unvalidated past the next day is closed: no write, no validation.
+  expect((await writeSleep(longAgo)).status()).toBe(409);
+  const lateValidation = await page.request.post("/api/day-validation", {
+    headers: { ...origin, "Content-Type": "application/json" },
+    data: { date: longAgo },
+  });
+  expect(lateValidation.status()).toBe(409);
+  const status = await page.request.get(`/api/day-validation?date=${longAgo}`);
+  expect(await status.json()).toMatchObject({ status: "closed" });
 });
 
 test("settings: export decrypted data", async () => {
