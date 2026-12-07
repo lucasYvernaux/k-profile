@@ -91,6 +91,10 @@ test("daily view: check a habit, set priorities and sleep", async () => {
   await page.getByRole("button", { name: "Enregistrer les priorités" }).click();
   await page.getByLabel("Sommeil la nuit dernière (heures)").fill("7.5");
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  // Reloading before the save is acknowledged aborts the request.
+  await expect(
+    page.getByRole("region", { name: "Sommeil et alcool" }).getByRole("status").filter({ hasText: "Enregistré." }),
+  ).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole("checkbox", { name: "Lever et coucher à heure fixe" })).toBeChecked();
