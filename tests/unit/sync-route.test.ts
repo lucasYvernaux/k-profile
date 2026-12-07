@@ -36,6 +36,12 @@ describe("/api/sync check-ins", () => {
     expect((await POST(checkIn())).status).toBe(200);
   });
 
+  it("answers 409 when the day is frozen, so the device drops the item instead of retrying", async () => {
+    const { dayLocked } = await import("@/server/http/errors");
+    checkInError = dayLocked();
+    expect((await POST(checkIn())).status).toBe(409);
+  });
+
   it("does not answer OK when the database write fails, so the device keeps its queue", async () => {
     checkInError = new Error("connection terminated");
     await expect(POST(checkIn())).rejects.toThrow("connection terminated");

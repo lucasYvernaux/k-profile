@@ -3,6 +3,7 @@ import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { bodyMetrics, workouts } from "@/server/db/schema";
 import { currentUserId } from "@/server/crypto/user-scope";
+import { assertDayOpen } from "@/server/data/day-lock";
 import { readConfig as readIntakeConfig, writeConfig as writeIntakeConfig } from "@/features/intake/server/intake-config";
 import { readJsonSetting, writeJsonSetting } from "@/features/settings/server/settings-store";
 import { evaluateAchievements } from "@/features/progress/server/progress.service";
@@ -43,6 +44,7 @@ export async function listBodyMetrics() {
 /** One measurement row per date: saving a date replaces its values. */
 export async function saveBodyMetric(input: SaveBodyMetricInput) {
   const date = input.date ?? serverTodayKey();
+  await assertDayOpen(currentUserId(), date);
   const values: Partial<typeof bodyMetrics.$inferInsert> = { notes: input.notes ?? null };
   for (const field of NUMERIC_FIELDS) values[field] = input[field] ?? null;
 
@@ -54,7 +56,11 @@ export async function saveBodyMetric(input: SaveBodyMetricInput) {
 }
 
 export async function deleteBodyMetric(metricId: number) {
-  await getDb().delete(bodyMetrics).where(and(myMetrics(), eq(bodyMetrics.id, metricId)));
+  const own = and(myMetrics(), eq(bodyMetrics.id, metricId));
+  const [row] = await getDb().select({ date: bodyMetrics.date }).from(bodyMetrics).where(own).limit(1);
+  if (!row) return;
+  await assertDayOpen(currentUserId(), row.date);
+  await getDb().delete(bodyMetrics).where(own);
   await syncIntakeWeight();
 }
 
@@ -96,22 +102,38 @@ function workoutValues(input: WorkoutInput) {
 }
 
 export async function createWorkout(input: WorkoutInput) {
+  const values = workoutValues(input);
+  await assertDayOpen(currentUserId(), values.date);
   const [row] = await getDb()
     .insert(workouts)
-    .values({ ...workoutValues(input), userId: currentUserId() })
+    .values({ ...values, userId: currentUserId() })
     .returning();
   await evaluateAchievements();
   return row;
 }
 
 export async function updateWorkout(workoutId: number, input: WorkoutInput) {
+  const values = workoutValues(input);
+  await assertWorkoutDayOpen(workoutId);
+  await assertDayOpen(currentUserId(), values.date);
   await getDb()
     .update(workouts)
-    .set(workoutValues(input))
+    .set(values)
     .where(and(myWorkouts(), eq(workouts.id, workoutId)));
 }
 
+/** A workout can neither leave nor join a frozen day. */
+async function assertWorkoutDayOpen(workoutId: number) {
+  const [row] = await getDb()
+    .select({ date: workouts.date })
+    .from(workouts)
+    .where(and(myWorkouts(), eq(workouts.id, workoutId)))
+    .limit(1);
+  if (row) await assertDayOpen(currentUserId(), row.date);
+}
+
 export async function deleteWorkout(workoutId: number) {
+  await assertWorkoutDayOpen(workoutId);
   await getDb().delete(workouts).where(and(myWorkouts(), eq(workouts.id, workoutId)));
 }
 

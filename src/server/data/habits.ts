@@ -13,6 +13,7 @@ import type { PillarId } from "@/domain/pillars";
 import { getDb } from "../db/client";
 import { recomputeDay } from "@/features/progress/server/progress.service";
 import { habit, habitCheckIn } from "../db/schema";
+import { assertDayOpen } from "./day-lock";
 
 type HabitRow = typeof habit.$inferSelect;
 
@@ -85,6 +86,7 @@ export async function setCheckIn(
   done: boolean,
 ): Promise<void> {
   await ownedHabit(userId, habitId);
+  await assertDayOpen(userId, day);
   if (done) {
     await getDb().insert(habitCheckIn).values({ habitId, userId, day }).onConflictDoNothing();
   } else {

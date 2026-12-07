@@ -140,11 +140,15 @@ export default function IntakePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState<IntakeConfig>(DEFAULT_CONFIG);
   const [drink, setDrink] = useState({ volumeCl: "", abv: "", label: "" });
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const from = addDays(date, -13);
 
   const load = useCallback(async () => {
     const res = await apiFetch(`/api/intake?date=${date}&from=${addDays(date, -13)}&to=${date}`, { cache: "no-store" });
+    // An error body has no config/today/range: keep the defaults instead of crashing the screen.
+    setLoadFailed(!res.ok);
+    if (!res.ok) return;
     const d = await res.json();
     setCfg(d.config);
     setDraft(d.config);
@@ -260,6 +264,9 @@ export default function IntakePage() {
 
   return (
     <ScreenFrame title="L'Intendance">
+      {loadFailed && (
+        <p role="alert" className="mb-4 text-sm text-red-400">Impossible de charger tes consommations. Réessaie plus tard.</p>
+      )}
       <div className="flex items-end justify-between flex-wrap gap-3 mb-6">
         <div>
           <div className="text-[10px] uppercase tracking-[0.25em] text-smoke mb-1.5">L'Intendance — Eau · Caféine · Alcool</div>

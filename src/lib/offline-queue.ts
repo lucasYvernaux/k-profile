@@ -95,8 +95,8 @@ export async function flushQueue(): Promise<number> {
   }
   const response = await postItems(queued.map((entry) => entry.item));
   if (!response.ok) {
-    if (response.status === 400) {
-      // Invalid items will never succeed: drop them rather than retry forever.
+    if (response.status === 400 || response.status === 409) {
+      // Invalid items, or items for a frozen day, will never succeed: drop them rather than retry forever.
       await withStore("readwrite", (store) => store.clear());
     }
     return 0;

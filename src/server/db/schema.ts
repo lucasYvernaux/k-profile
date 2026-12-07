@@ -132,6 +132,17 @@ export const dailyEntry = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.day] })],
 );
 
+/** A validated day: every dated input of that day is frozen (src/domain/day-lock.ts). */
+export const dayValidation = pgTable(
+  "day_validation",
+  {
+    userId: ownerId(),
+    day: date({ mode: "string" }).notNull(),
+    validatedAt: createdAt(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.day] })],
+);
+
 export const journalEntry = pgTable(
   "journal_entry",
   {

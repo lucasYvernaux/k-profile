@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { emotionLogs, logbookEntries } from "@/server/db/schema";
 import { currentUserId } from "@/server/crypto/user-scope";
+import { assertDayOpen } from "@/server/data/day-lock";
 import { evaluateAchievements } from "@/features/progress/server/progress.service";
 import { serverTodayKey, zonedNow } from "@/server/time";
 import { definedOnly } from "@/shared/lib/validation";
@@ -39,6 +40,7 @@ export function listJournals() {
 export async function saveJournal(input: SaveJournalInput) {
   const { date = serverTodayKey(), ...fields } = input;
   const values = definedOnly(fields);
+  await assertDayOpen(currentUserId(), date);
   await getDb()
     .insert(logbookEntries)
     .values({ ...values, userId: currentUserId(), date })
@@ -59,6 +61,8 @@ export function listEmotions() {
 }
 
 export async function createEmotion(input: CreateEmotionInput) {
+  const date = input.date ?? serverTodayKey();
+  await assertDayOpen(currentUserId(), date);
   const [row] = await getDb()
     .insert(emotionLogs)
     .values({
@@ -68,7 +72,7 @@ export async function createEmotion(input: CreateEmotionInput) {
       triggerText: input.triggerText ?? null,
       reaction: input.reaction ?? null,
       idealReaction: input.idealReaction ?? null,
-      date: input.date ?? serverTodayKey(),
+      date,
       hour: input.hour ?? zonedNow().hour,
     })
     .returning();
@@ -76,7 +80,9 @@ export async function createEmotion(input: CreateEmotionInput) {
 }
 
 export async function deleteEmotion(emotionId: number) {
-  await getDb()
-    .delete(emotionLogs)
-    .where(and(eq(emotionLogs.userId, currentUserId()), eq(emotionLogs.id, emotionId)));
+  const mine = and(eq(emotionLogs.userId, currentUserId()), eq(emotionLogs.id, emotionId));
+  const [row] = await getDb().select({ date: emotionLogs.date }).from(emotionLogs).where(mine).limit(1);
+  if (!row) return;
+  await assertDayOpen(currentUserId(), row.date);
+  await getDb().delete(emotionLogs).where(mine);
 }
