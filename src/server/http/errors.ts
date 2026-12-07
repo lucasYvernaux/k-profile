@@ -29,6 +29,9 @@ export const notFound = (message = "Ressource introuvable") => new HttpError(404
 
 export const conflict = (message = "Conflit avec les données existantes") => new HttpError(409, "conflict", message);
 
+export const dayLocked = () =>
+  new HttpError(409, "day_locked", "Cette journée est validée ou close : elle n'est plus modifiable.");
+
 export const payloadTooLarge =() => new HttpError(413, "payload_too_large", "Contenu trop volumineux");
 
 export const unsupportedMediaType = () =>

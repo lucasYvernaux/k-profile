@@ -15,6 +15,13 @@
       "when": 1794262507059,
       "tag": "0001_life_modules",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796641863087,
+      "tag": "0002_day_validation",
+      "breakpoints": true
     }
   ]
 }

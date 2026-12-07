@@ -3,6 +3,7 @@ import { and, asc, count, eq } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { phaseDefs, phaseEntries } from "@/server/db/schema";
 import { currentUserId } from "@/server/crypto/user-scope";
+import { assertDayOpen } from "@/server/data/day-lock";
 import { notFound } from "@/server/http/errors";
 import { recomputeDay } from "@/features/progress/server/progress.service";
 import { deleteAllPhases, ensureSeeded, seedPhases } from "@/features/progress/server/seed";
@@ -98,6 +99,7 @@ export function listPhaseEntries(date = serverTodayKey()) {
 export async function recordPhase(input: RecordPhaseInput) {
   const userId = currentUserId();
   const date = input.date ?? serverTodayKey();
+  await assertDayOpen(userId, date);
   const sameDay = and(
     eq(phaseEntries.userId, userId),
     eq(phaseEntries.date, date),

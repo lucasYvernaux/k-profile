@@ -6,6 +6,7 @@ import type { DailyLog } from "@/domain/vigilance";
 import { userCipher } from "../crypto/user-data";
 import { getDb } from "../db/client";
 import { dailyEntry, journalEntry } from "../db/schema";
+import { assertDayOpen } from "./day-lock";
 
 /* Daily priorities and health log ------------------------------------- */
 
@@ -31,6 +32,7 @@ export async function getDailyRecord(userId: string, day: DayKey): Promise<Daily
 }
 
 export async function savePriorities(userId: string, day: DayKey, priorities: string[]): Promise<void> {
+  await assertDayOpen(userId, day);
   const cipher = await userCipher(userId);
   const prioritiesEnc = cipher.seal("daily_entry.priorities", priorities);
   await getDb()
@@ -40,6 +42,7 @@ export async function savePriorities(userId: string, day: DayKey, priorities: st
 }
 
 export async function saveHealth(userId: string, log: DailyLog): Promise<void> {
+  await assertDayOpen(userId, log.day);
   const cipher = await userCipher(userId);
   const healthEnc = cipher.seal("daily_entry.health", {
     sleepHours: log.sleepHours,
@@ -75,6 +78,7 @@ export async function addJournalEntry(
   input: JournalEntryInput,
   clientId: string,
 ): Promise<void> {
+  await assertDayOpen(userId, input.day);
   const cipher = await userCipher(userId);
   const payload: JournalPayload = { emotions: input.emotions, context: input.context };
   await getDb()
@@ -104,7 +108,9 @@ export async function listJournalEntries(userId: string, limit?: number): Promis
 }
 
 export async function deleteJournalEntry(userId: string, entryId: string): Promise<void> {
-  await getDb()
-    .delete(journalEntry)
-    .where(and(eq(journalEntry.id, entryId), eq(journalEntry.userId, userId)));
+  const mine = and(eq(journalEntry.id, entryId), eq(journalEntry.userId, userId));
+  const row = await getDb().query.journalEntry.findFirst({ columns: { day: true }, where: mine });
+  if (!row) return;
+  await assertDayOpen(userId, row.day);
+  await getDb().delete(journalEntry).where(mine);
 }

@@ -11,6 +11,8 @@ import { EMOTIONS, INTERDITS, PIEGES } from "@/shared/domain/constants";
 import { addDays, formatKeyFr, todayKey } from "@/shared/lib/dates";
 import { parseJson, type EmotionLogRow, type JournalRow } from "@/shared/types";
 import { apiFetch } from "@/shared/lib/api-client";
+import { ValidateDayButton } from "@/components/validate-day-button";
+import { DAY_STATUS_LABEL, type DayStatus } from "@/domain/day-lock";
 
 type Tab = "today" | "emotions" | "history";
 
@@ -24,13 +26,17 @@ export default function JournalPage() {
   const [search, setSearch] = useState("");
   const [saved, setSaved] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [dayState, setDayState] = useState<DayStatus | null>(null);
+  const editable = dayState === "open";
 
   const load = useCallback(async () => {
-    const [j, list, emo] = await Promise.all([
+    const [j, list, emo, day] = await Promise.all([
       apiFetch(`/api/logbook?date=${date}`, { cache: "no-store" }).then((r) => r.json()),
       apiFetch("/api/logbook", { cache: "no-store" }).then((r) => r.json()),
       apiFetch("/api/emotions", { cache: "no-store" }).then((r) => r.json()),
+      apiFetch(`/api/day-validation?date=${date}`, { cache: "no-store" }).then((r) => r.json()),
     ]);
+    setDayState(day.status ?? null);
     setJournal(j);
     setJournals(list);
     setEmotions(emo);
@@ -39,6 +45,7 @@ export default function JournalPage() {
   useEffect(() => { load(); }, [load]);
 
   async function save(patch: Record<string, unknown>) {
+    if (!editable) return;
     const merged = { ...(journal ?? { date }), ...patch, date };
     await apiFetch("/api/logbook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(merged) });
     setJournal(merged as JournalRow);
@@ -101,6 +108,12 @@ export default function JournalPage() {
         <div>
           <div className="text-[10px] uppercase tracking-[0.25em] text-smoke mb-1.5">Livre des Ombres — Journal & Réflexion</div>
           <h1 className="font-display text-2xl lg:text-3xl font-bold text-ash capitalize">{formatKeyFr(date)}</h1>
+          {dayState && (
+            <p role="status" className={`text-[11px] mt-1 ${editable ? "text-dust" : "text-ember"}`}>
+              {DAY_STATUS_LABEL[dayState]}
+              {editable ? " · modifiable jusqu'à la fin de demain" : " · plus de modification possible"}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex bg-raise/60 border border-line rounded-lg p-0.5">
@@ -109,6 +122,7 @@ export default function JournalPage() {
             ))}
           </div>
           <Btn variant="outline" small onClick={() => setEmoOpen(true)}><Plus className="w-3.5 h-3.5" /> Logger une émotion</Btn>
+          {editable && <ValidateDayButton day={date} label="Valider la journée" className="text-[11px] px-3 py-1.5 rounded-lg bg-ember text-black font-semibold disabled:opacity-60" onValidated={load} />}
         </div>
       </div>
 
@@ -122,6 +136,8 @@ export default function JournalPage() {
                 <button onClick={() => setDate(addDays(date, 1))} aria-label="Jour suivant" className="p-1.5 rounded-lg text-smoke hover:text-ash border border-line"><ChevronRight className="w-3.5 h-3.5" /></button>
               </div>
             } />
+            <fieldset disabled={!editable} className="m-0 min-w-0 border-0 p-0">
+            <legend className="sr-only">État intérieur et interdits</legend>
             <div className="space-y-5">
               <Slider label="Humeur du jour" value={journal?.mood ?? 5} onChange={(v) => save({ mood: v })} />
               <Slider label="Énergie physique" value={journal?.energy ?? 5} onChange={(v) => save({ energy: v })} />
@@ -147,11 +163,14 @@ export default function JournalPage() {
                 ))}
               </div>
             </div>
+            </fieldset>
             {saved && <p className="text-jade text-[10px] mt-4 flex items-center gap-1"><Save className="w-3 h-3" /> Sauvegardé automatiquement</p>}
           </Card>
 
           <Card className="lg:col-span-8">
             <SectionTitle icon="notebook-pen" title="Analyse du jour" sub="Le Gouvernement de l'Ombre en action" />
+            <fieldset disabled={!editable} className="m-0 min-w-0 border-0 p-0">
+            <legend className="sr-only">Analyse du jour</legend>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <Field label="Qu'ai-je fait de bien aujourd'hui ?"><Textarea rows={3} defaultValue={journal?.wins ?? ""} key={`w-${date}${journal?.id ?? 0}`} onBlur={(e) => save({ wins: e.target.value })} /></Field>
               <Field label="Où ai-je perdu le contrôle ?"><Textarea rows={3} defaultValue={journal?.losses ?? ""} key={`l-${date}${journal?.id ?? 0}`} onBlur={(e) => save({ losses: e.target.value })} /></Field>
@@ -160,6 +179,7 @@ export default function JournalPage() {
               <Field label="Qu'est-ce que je peux améliorer demain ?"><Textarea rows={2} defaultValue={journal?.improvements ?? ""} key={`i-${date}${journal?.id ?? 0}`} onBlur={(e) => save({ improvements: e.target.value })} /></Field>
               <Field label="Notes libres (markdown accepté)"><Textarea rows={2} defaultValue={journal?.notes ?? ""} key={`n-${date}${journal?.id ?? 0}`} onBlur={(e) => save({ notes: e.target.value })} placeholder="**Gras**, listes, pensées brutes…" /></Field>
             </div>
+            </fieldset>
           </Card>
         </motion.div>
       )}
@@ -280,8 +300,15 @@ export default function JournalPage() {
 
 function EmotionModal({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState({ emotion: "Colère", intensity: 5, triggerText: "", reaction: "", idealReaction: "" });
+  const [error, setError] = useState<string | null>(null);
   async function save() {
-    await apiFetch("/api/emotions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    const response = await apiFetch("/api/emotions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      setError(body?.error ?? "Enregistrement impossible.");
+      return;
+    }
+    setError(null);
     onSaved();
   }
   return (
@@ -296,6 +323,7 @@ function EmotionModal({ open, onClose, onSaved }: { open: boolean; onClose: () =
         <Field label="Déclencheur"><Input value={form.triggerText} onChange={(e) => setForm({ ...form, triggerText: e.target.value })} placeholder="Qu'est-ce qui a déclenché cette émotion ?" /></Field>
         <Field label="Réaction (ce que j'ai fait)"><Textarea rows={2} value={form.reaction} onChange={(e) => setForm({ ...form, reaction: e.target.value })} /></Field>
         <Field label="Réaction idéale (ce que l'Architecte aurait fait)"><Textarea rows={2} value={form.idealReaction} onChange={(e) => setForm({ ...form, idealReaction: e.target.value })} /></Field>
+        {error && <p role="alert" className="text-[11px] text-blood">{error}</p>}
         <div className="flex justify-end pt-2"><Btn variant="primary" onClick={save}>Sceller</Btn></div>
       </div>
     </Modal>

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import { intakeLogs } from "@/server/db/schema";
 import { currentUserId } from "@/server/crypto/user-scope";
+import { assertDayOpen } from "@/server/data/day-lock";
 import { gramsOfAlcohol, gramsToUnits, unitsToGrams } from "@/features/intake/domain/intake";
 import { serverTodayKey, zonedNow } from "@/server/time";
 import type { CreateIntakeInput } from "../intake.schemas";
@@ -46,11 +47,13 @@ function alcoholAmounts(input: CreateIntakeInput): { amount: number; grams: numb
 export async function addIntake(input: CreateIntakeInput) {
   const now = zonedNow();
   const { amount, grams } = alcoholAmounts(input);
+  const date = input.date ?? now.dateKey;
+  await assertDayOpen(currentUserId(), date);
   const [row] = await getDb()
     .insert(intakeLogs)
     .values({
       userId: currentUserId(),
-      date: input.date ?? now.dateKey,
+      date,
       kind: input.kind,
       amount,
       label: input.label ?? null,
@@ -65,5 +68,9 @@ export async function addIntake(input: CreateIntakeInput) {
 }
 
 export async function deleteIntake(intakeId: number) {
-  await getDb().delete(intakeLogs).where(and(mine(), eq(intakeLogs.id, intakeId)));
+  const own = and(mine(), eq(intakeLogs.id, intakeId));
+  const [row] = await getDb().select({ date: intakeLogs.date }).from(intakeLogs).where(own).limit(1);
+  if (!row) return;
+  await assertDayOpen(currentUserId(), row.date);
+  await getDb().delete(intakeLogs).where(own);
 }

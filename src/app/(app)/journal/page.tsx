@@ -4,6 +4,7 @@ import { JournalForm } from "@/components/journal-form";
 import { SubmitButton } from "@/components/submit-button";
 import { emotionFrequencies } from "@/domain/emotions";
 import { SOURCES } from "@/domain/sources";
+import { recentDayStatuses } from "@/server/data/day-lock";
 import { listJournalEntries } from "@/server/data/entries";
 import { requireAppContext } from "@/server/data/profile";
 import { deleteJournalEntryAction } from "./actions";
@@ -15,7 +16,12 @@ const HISTORY_LIMIT = 60;
 
 async function Journal() {
   const { user, today } = await requireAppContext();
-  const entries = await listJournalEntries(user.id);
+  const [entries, days] = await Promise.all([listJournalEntries(user.id), recentDayStatuses(user.id, today)]);
+  // Only today and yesterday can still be open (src/domain/day-lock.ts).
+  const openDays = new Set([
+    ...(days.today === "open" ? [today] : []),
+    ...(days.yesterday.status === "open" ? [days.yesterday.day] : []),
+  ]);
   const cloud = emotionFrequencies(entries);
   const history = entries.slice(0, HISTORY_LIMIT);
 
@@ -23,7 +29,7 @@ async function Journal() {
     <>
       <section className="card flex flex-col gap-4" aria-labelledby="new-entry-title">
         <h2 id="new-entry-title" className="section-title">Entrée du {today}</h2>
-        <JournalForm day={today} />
+        {openDays.has(today) ? <JournalForm day={today} /> : <p>Journée validée : plus aucune entrée possible aujourd&apos;hui.</p>}
       </section>
 
       <section className="card flex flex-col gap-4" aria-labelledby="cloud-title">
@@ -52,12 +58,14 @@ async function Journal() {
                   {entry.day} · {entry.emotions.join(", ")}
                 </h3>
                 {entry.context && <p className="mt-1 whitespace-pre-line">{entry.context}</p>}
-                <form action={deleteJournalEntryAction} className="mt-2">
-                  <input type="hidden" name="entryId" value={entry.id} />
-                  <SubmitButton variant="secondary" pendingLabel="Suppression…">
-                    <span>Supprimer<span className="sr-only"> l&apos;entrée du {entry.day}</span></span>
-                  </SubmitButton>
-                </form>
+                {openDays.has(entry.day) && (
+                  <form action={deleteJournalEntryAction} className="mt-2">
+                    <input type="hidden" name="entryId" value={entry.id} />
+                    <SubmitButton variant="secondary" pendingLabel="Suppression…">
+                      <span>Supprimer<span className="sr-only"> l&apos;entrée du {entry.day}</span></span>
+                    </SubmitButton>
+                  </form>
+                )}
               </article>
             </li>
           ))}
